@@ -1,16 +1,17 @@
 import os
 import requests
+import yfinance as yf
 import pandas as pd
 
 # --- GET SECRETS FROM GITHUB ---
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("CHAT_ID")
 
-# --- FETCH FREE DATA (Using free Stooq API for Gold/Forex) ---
+# --- FETCH FREE DATA (Using Yahoo Finance) ---
 def get_data(symbol):
-    # This fetches daily data for free without an API key
-    url = f"https://stooq.com/q/d/l/?s={symbol}&i=d"
-    df = pd.read_csv(url)
+    # Yahoo Finance uses GC=F for Gold
+    ticker = yf.Ticker(symbol)
+    df = ticker.history(period="1mo", interval="1h") # Gets 1 month of 1-hour data
     return df
 
 # --- CALCULATE RSI ---
@@ -30,8 +31,8 @@ def send_telegram(message):
 
 # --- MAIN LOGIC ---
 def main():
-    # Symbol for Gold on Stooq is xauusd
-    symbol = "xauusd"
+    # Symbol for Gold on Yahoo Finance is GC=F
+    symbol = "GC=F" 
     df = get_data(symbol)
     
     if df.empty:
@@ -43,10 +44,10 @@ def main():
     
     # Simple Strategy: If RSI is overbought/oversold
     if rsi > 70:
-        message = f"🔴 {symbol.upper()} OVERBOUGHT\nPrice: {current_price}\nRSI: {rsi:.2f}\nPossible Short Setup."
+        message = f"🔴 GOLD OVERBOUGHT\nPrice: {current_price:.2f}\nRSI: {rsi:.2f}\nPossible Short Setup."
         send_telegram(message)
     elif rsi < 30:
-        message = f"🟢 {symbol.upper()} OVERSOLD\nPrice: {current_price}\nRSI: {rsi:.2f}\nPossible Long Setup."
+        message = f"🟢 GOLD OVERSOLD\nPrice: {current_price:.2f}\nRSI: {rsi:.2f}\nPossible Long Setup."
         send_telegram(message)
     else:
         print(f"RSI is {rsi:.2f}. No signal.")
