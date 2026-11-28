@@ -18,7 +18,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install requests pandas
+        run: pip install requests pandas yfinance
 
       - name: Run the bot
         env:
