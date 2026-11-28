@@ -3,87 +3,92 @@ import requests
 import yfinance as yf
 import pandas as pd
 
-# --- GET SECRETS FROM GITHUB ---
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("CHAT_ID")
 
-# --- FETCH FREE DATA (Using Yahoo Finance) ---
-def get_data(symbol):
-    ticker = yf.Ticker(symbol)
-    # Get 5 days of 1-hour data for better accuracy
-    df = ticker.history(period="5d", interval="1h") 
-    return df
+def send_telegram(message):
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+    requests.post(url, json={"chat_id": CHAT_ID, "text": message})
 
-# --- CALCULATE RSI ---
+def get_data(symbol, interval, period):
+    ticker = yf.Ticker(symbol)
+    return ticker.history(period=period, interval=interval)
+
 def calculate_rsi(data, window=14):
     delta = data['Close'].diff()
     gain = (delta.where(delta > 0, 0)).rolling(window=window).mean()
     loss = (-delta.where(delta < 0, 0)).rolling(window=window).mean()
     rs = gain / loss
-    rsi = 100 - (100 / (1 + rs))
-    return rsi.iloc[-1]
+    return (100 - (100 / (1 + rs))).iloc[-1]
 
-# --- CALCULATE ATR (For SL and TP) ---
-def calculate_atr(data, window=14):
-    high_low = data['High'] - data['Low']
-    high_close = (data['High'] - data['Close'].shift()).abs()
-    low_close = (data['Low'] - data['Close'].shift()).abs()
-    ranges = pd.concat([high_low, high_close, low_close], axis=1)
-    true_range = ranges.max(axis=1)
-    atr = true_range.rolling(window=window).mean()
-    return atr.iloc[-1]
-
-# --- SEND TELEGRAM MESSAGE ---
-def send_telegram(message):
-    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-    payload = {"chat_id": CHAT_ID, "text": message}
-    requests.post(url, json=payload)
-
-# --- MAIN LOGIC ---
 def main():
     symbol = "GC=F" # Gold
-    df = get_data(symbol)
     
-    if df.empty:
-        print("No data found.")
+    # 1. FETCH MULTI-TIMEFRAME DATA
+    df_4h = get_data(symbol, "1h", "1mo") # Using 1h aggregated for 4H trend proxy
+    df_1h = get_data(symbol, "1h", "5d")
+    df_15m = get_data(symbol, "15m", "1d")
+    
+    if df_15m.empty or df_1h.empty:
+        print("Data error")
+        return
+
+    # 2. MACRO DIRECTION (4H Proxy)
+    # Simple trend: price above 20 SMA = Bullish, below = Bearish
+    sma_20 = df_4h['Close'].rolling(window=20).mean().iloc[-1]
+    current_price = df_15m['Close'].iloc[-1]
+    htf_trend = "BULLISH" if current_price > sma_20 else "BEARISH"
+
+    # 3. KEY LEVELS & LIQUIDITY SWEEP (1H)
+    recent_high = df_1h['High'].iloc[-10:-1].max() # Previous 10 hours high
+    recent_low = df_1h['Low'].iloc[-10:-1].min()   # Previous 10 hours low
+    
+    sweep_low = df_15m['Low'].iloc[-2] < recent_low and current_price > recent_low
+    sweep_high = df_15m['High'].iloc[-2] > recent_high and current_price < recent_high
+
+    # 4. FAIR VALUE GAP (FVG) CHECK (15m)
+    # Bullish FVG: Low of current candle > High of 2 candles ago
+    # Bearish FVG: High of current candle < Low of 2 candles ago
+    bull_fvg = df_15m['Low'].iloc[-1] > df_15m['High'].iloc[-3]
+    bear_fvg = df_15m['High'].iloc[-1] < df_15m['Low'].iloc[-3]
+
+    rsi = calculate_rsi(df_15m)
+
+    # --- SIGNAL LOGIC ---
+    
+    # LONG SCENARIO: HTF Bullish + Swept Low + Bullish FVG
+    if htf_trend == "BULLISH" and sweep_low and (bull_fvg or rsi < 35):
+        sl = df_15m['Low'].iloc[-2] - 2.0 # SL below the sweep
+        tp = current_price + ((current_price - sl) * 2) # 1:2 RR
+        
+        msg = (
+            f"🟢 GOLD LONG (SMC Setup)\n"
+            f"HTF Trend: {htf_trend}\n"
+            f"Trigger: Liquidity Sweep + FVG/RSI\n"
+            f"Entry: {current_price:.2f}\n"
+            f"SL: {sl:.2f}\n"
+            f"TP: {tp:.2f}"
+        )
+        send_telegram(msg)
+        return
+
+    # SHORT SCENARIO: HTF Bearish + Swept High + Bearish FVG
+    if htf_trend == "BEARISH" and sweep_high and (bear_fvg or rsi > 65):
+        sl = df_15m['High'].iloc[-2] + 2.0 # SL above the sweep
+        tp = current_price - ((sl - current_price) * 2)
+        
+        msg = (
+            f"🔴 GOLD SHORT (SMC Setup)\n"
+            f"HTF Trend: {htf_trend}\n"
+            f"Trigger: Liquidity Sweep + FVG/RSI\n"
+            f"Entry: {current_price:.2f}\n"
+            f"SL: {sl:.2f}\n"
+            f"TP: {tp:.2f}"
+        )
+        send_telegram(msg)
         return
         
-    current_price = df['Close'].iloc[-1]
-    rsi = calculate_rsi(df)
-    atr = calculate_atr(df)
-    
-    # Strategy: RSI Overbought/Oversold + ATR for SL/TP
-    if rsi > 70:
-        # SHORT SETUP
-        entry = current_price
-        stop_loss = entry + (atr * 1.5) # SL is 1.5x ATR above entry
-        take_profit = entry - (atr * 2.0) # TP is 2.0x ATR below entry (1:1.33 Risk/Reward)
-        
-        message = (
-            f"🔴 GOLD SHORT SETUP\n"
-            f"Entry: {entry:.2f}\n"
-            f"Stop Loss: {stop_loss:.2f}\n"
-            f"Take Profit: {take_profit:.2f}\n"
-            f"RSI: {rsi:.2f} (Overbought)"
-        )
-        send_telegram(message)
-        
-    elif rsi < 30:
-        # LONG SETUP
-        entry = current_price
-        stop_loss = entry - (atr * 1.5) # SL is 1.5x ATR below entry
-        take_profit = entry + (atr * 2.0) # TP is 2.0x ATR above entry
-        
-        message = (
-            f"🟢 GOLD LONG SETUP\n"
-            f"Entry: {entry:.2f}\n"
-            f"Stop Loss: {stop_loss:.2f}\n"
-            f"Take Profit: {take_profit:.2f}\n"
-            f"RSI: {rsi:.2f} (Oversold)"
-        )
-        send_telegram(message)
-    else:
-        print(f"RSI is {rsi:.2f}. No signal.")
+    print(f"No setup. Trend: {htf_trend}, RSI: {rsi:.2f}")
 
 if __name__ == "__main__":
     main()
