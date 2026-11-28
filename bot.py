@@ -8,7 +8,8 @@ CHAT_ID = os.environ.get("CHAT_ID")
 
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-    requests.post(url, json={"chat_id": CHAT_ID, "text": message})
+    # Added parse_mode HTML to fix the bold text issue
+    requests.post(url, json={"chat_id": CHAT_ID, "text": message, "parse_mode": "HTML"})
 
 def get_data(symbol, interval, period):
     ticker = yf.Ticker(symbol)
@@ -23,72 +24,78 @@ def calculate_rsi(data, window=14):
 
 def main():
     symbol = "GC=F" # Gold
-    
-    # 1. FETCH MULTI-TIMEFRAME DATA
-    df_4h = get_data(symbol, "1h", "1mo") # Using 1h aggregated for 4H trend proxy
+    df_4h = get_data(symbol, "1h", "1mo")
     df_1h = get_data(symbol, "1h", "5d")
     df_15m = get_data(symbol, "15m", "1d")
     
     if df_15m.empty or df_1h.empty:
-        print("Data error")
         return
 
-    # 2. MACRO DIRECTION (4H Proxy)
-    # Simple trend: price above 20 SMA = Bullish, below = Bearish
+    # Macro Trend
     sma_20 = df_4h['Close'].rolling(window=20).mean().iloc[-1]
     current_price = df_15m['Close'].iloc[-1]
     htf_trend = "BULLISH" if current_price > sma_20 else "BEARISH"
 
-    # 3. KEY LEVELS & LIQUIDITY SWEEP (1H)
-    recent_high = df_1h['High'].iloc[-10:-1].max() # Previous 10 hours high
-    recent_low = df_1h['Low'].iloc[-10:-1].min()   # Previous 10 hours low
-    
+    # Key Levels & Sweeps
+    recent_high = df_1h['High'].iloc[-10:-1].max()
+    recent_low = df_1h['Low'].iloc[-10:-1].min()
     sweep_low = df_15m['Low'].iloc[-2] < recent_low and current_price > recent_low
     sweep_high = df_15m['High'].iloc[-2] > recent_high and current_price < recent_high
 
-    # 4. FAIR VALUE GAP (FVG) CHECK (15m)
-    # Bullish FVG: Low of current candle > High of 2 candles ago
-    # Bearish FVG: High of current candle < Low of 2 candles ago
+    # FVG Check
     bull_fvg = df_15m['Low'].iloc[-1] > df_15m['High'].iloc[-3]
     bear_fvg = df_15m['High'].iloc[-1] < df_15m['Low'].iloc[-3]
-
     rsi = calculate_rsi(df_15m)
 
-    # --- SIGNAL LOGIC ---
-    
-    # LONG SCENARIO: HTF Bullish + Swept Low + Bullish FVG
+    # --- LONG SCENARIO ---
     if htf_trend == "BULLISH" and sweep_low and (bull_fvg or rsi < 35):
-        sl = df_15m['Low'].iloc[-2] - 2.0 # SL below the sweep
-        tp = current_price + ((current_price - sl) * 2) # 1:2 RR
+        strategy_used = "ICT Liquidity Sweep + Bullish FVG" if bull_fvg else "SMC Sweep + RSI Oversold"
+        
+        sl = df_15m['Low'].iloc[-2] - 2.0
+        risk = current_price - sl
+        
+        tp1 = current_price + (risk * 1.5) # 1.5 Risk
+        tp2 = current_price + (risk * 2.5) # 2.5 Risk
+        tp3 = current_price + (risk * 4.0) # 4.0 Risk (Swing target)
         
         msg = (
-            f"🟢 GOLD LONG (SMC Setup)\n"
-            f"HTF Trend: {htf_trend}\n"
-            f"Trigger: Liquidity Sweep + FVG/RSI\n"
-            f"Entry: {current_price:.2f}\n"
-            f"SL: {sl:.2f}\n"
-            f"TP: {tp:.2f}"
+            f"🟢 <b>GOLD LONG SETUP</b>\n\n"
+            f"🎯 <b>Strategy:</b> {strategy_used}\n"
+            f"📈 <b>HTF Trend:</b> {htf_trend}\n\n"
+            f"🚪 <b>Entry:</b> {current_price:.2f}\n"
+            f"🛑 <b>SL:</b> {sl:.2f}\n\n"
+            f"💰 <b>TP1 (Partial):</b> {tp1:.2f}\n"
+            f"💰 <b>TP2 (Main):</b> {tp2:.2f}\n"
+            f"💰 <b>TP3 (Runner):</b> {tp3:.2f}"
         )
         send_telegram(msg)
         return
 
-    # SHORT SCENARIO: HTF Bearish + Swept High + Bearish FVG
+    # --- SHORT SCENARIO ---
     if htf_trend == "BEARISH" and sweep_high and (bear_fvg or rsi > 65):
-        sl = df_15m['High'].iloc[-2] + 2.0 # SL above the sweep
-        tp = current_price - ((sl - current_price) * 2)
+        strategy_used = "ICT Liquidity Sweep + Bearish FVG" if bear_fvg else "SMC Sweep + RSI Overbought"
+        
+        sl = df_15m['High'].iloc[-2] + 2.0
+        risk = sl - current_price
+        
+        tp1 = current_price - (risk * 1.5)
+        tp2 = current_price - (risk * 2.5)
+        tp3 = current_price - (risk * 4.0)
         
         msg = (
-            f"🔴 GOLD SHORT (SMC Setup)\n"
-            f"HTF Trend: {htf_trend}\n"
-            f"Trigger: Liquidity Sweep + FVG/RSI\n"
-            f"Entry: {current_price:.2f}\n"
-            f"SL: {sl:.2f}\n"
-            f"TP: {tp:.2f}"
+            f"🔴 <b>GOLD SHORT SETUP</b>\n\n"
+            f"🎯 <b>Strategy:</b> {strategy_used}\n"
+            f"📉 <b>HTF Trend:</b> {htf_trend}\n\n"
+            f"🚪 <b>Entry:</b> {current_price:.2f}\n"
+            f"🛑 <b>SL:</b> {sl:.2f}\n\n"
+            f"💰 <b>TP1 (Partial):</b> {tp1:.2f}\n"
+            f"💰 <b>TP2 (Main):</b> {tp2:.2f}\n"
+            f"💰 <b>TP3 (Runner):</b> {tp3:.2f}"
         )
         send_telegram(msg)
         return
         
-    print(f"No setup. Trend: {htf_trend}, RSI: {rsi:.2f}")
+    print("No setup.")
 
 if __name__ == "__main__":
     main()
