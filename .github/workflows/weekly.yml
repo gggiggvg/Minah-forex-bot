@@ -1,0 +1,27 @@
+name: Weekly Analysis
+
+on:
+  schedule:
+    - cron: '0 19 * * 0' # Runs every Sunday at 19:00 UTC (8:00 PM Nigeria time)
+  workflow_dispatch: # Lets you run it manually to test
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install requests pandas yfinance numpy
+
+      - name: Run weekly analysis
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: python weekly.py
