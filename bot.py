@@ -9,9 +9,9 @@ CHAT_ID = os.environ.get("CHAT_ID")
 
 # --- FETCH FREE DATA (Using Yahoo Finance) ---
 def get_data(symbol):
-    # Yahoo Finance uses GC=F for Gold
     ticker = yf.Ticker(symbol)
-    df = ticker.history(period="1mo", interval="1h") # Gets 1 month of 1-hour data
+    # Get 5 days of 1-hour data for better accuracy
+    df = ticker.history(period="5d", interval="1h") 
     return df
 
 # --- CALCULATE RSI ---
@@ -23,6 +23,16 @@ def calculate_rsi(data, window=14):
     rsi = 100 - (100 / (1 + rs))
     return rsi.iloc[-1]
 
+# --- CALCULATE ATR (For SL and TP) ---
+def calculate_atr(data, window=14):
+    high_low = data['High'] - data['Low']
+    high_close = (data['High'] - data['Close'].shift()).abs()
+    low_close = (data['Low'] - data['Close'].shift()).abs()
+    ranges = pd.concat([high_low, high_close, low_close], axis=1)
+    true_range = ranges.max(axis=1)
+    atr = true_range.rolling(window=window).mean()
+    return atr.iloc[-1]
+
 # --- SEND TELEGRAM MESSAGE ---
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
@@ -31,8 +41,7 @@ def send_telegram(message):
 
 # --- MAIN LOGIC ---
 def main():
-    # Symbol for Gold on Yahoo Finance is GC=F
-    symbol = "GC=F" 
+    symbol = "GC=F" # Gold
     df = get_data(symbol)
     
     if df.empty:
@@ -41,13 +50,37 @@ def main():
         
     current_price = df['Close'].iloc[-1]
     rsi = calculate_rsi(df)
+    atr = calculate_atr(df)
     
-    # Simple Strategy: If RSI is overbought/oversold
+    # Strategy: RSI Overbought/Oversold + ATR for SL/TP
     if rsi > 70:
-        message = f"🔴 GOLD OVERBOUGHT\nPrice: {current_price:.2f}\nRSI: {rsi:.2f}\nPossible Short Setup."
+        # SHORT SETUP
+        entry = current_price
+        stop_loss = entry + (atr * 1.5) # SL is 1.5x ATR above entry
+        take_profit = entry - (atr * 2.0) # TP is 2.0x ATR below entry (1:1.33 Risk/Reward)
+        
+        message = (
+            f"🔴 GOLD SHORT SETUP\n"
+            f"Entry: {entry:.2f}\n"
+            f"Stop Loss: {stop_loss:.2f}\n"
+            f"Take Profit: {take_profit:.2f}\n"
+            f"RSI: {rsi:.2f} (Overbought)"
+        )
         send_telegram(message)
+        
     elif rsi < 30:
-        message = f"🟢 GOLD OVERSOLD\nPrice: {current_price:.2f}\nRSI: {rsi:.2f}\nPossible Long Setup."
+        # LONG SETUP
+        entry = current_price
+        stop_loss = entry - (atr * 1.5) # SL is 1.5x ATR below entry
+        take_profit = entry + (atr * 2.0) # TP is 2.0x ATR above entry
+        
+        message = (
+            f"🟢 GOLD LONG SETUP\n"
+            f"Entry: {entry:.2f}\n"
+            f"Stop Loss: {stop_loss:.2f}\n"
+            f"Take Profit: {take_profit:.2f}\n"
+            f"RSI: {rsi:.2f} (Oversold)"
+        )
         send_telegram(message)
     else:
         print(f"RSI is {rsi:.2f}. No signal.")
