@@ -1,40 +1,50 @@
 import os
 import requests
-import yfinance as yf
+import pandas as pd
+from datetime import datetime
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("CHAT_ID")
+HISTORY_FILE = "history.csv"
 
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
     requests.post(url, json={"chat_id": CHAT_ID, "text": message, "parse_mode": "HTML"})
 
 def main():
-    symbol = "GC=F"
-    ticker = yf.Ticker(symbol)
-    df = ticker.history(period="2d", interval="1h")
-    
-    if df.empty:
+    if not os.path.exists(HISTORY_FILE):
+        send_telegram("📊 <b>DAILY REPORT</b>\n\nNo trades were taken today.")
         return
 
-    today = df.iloc[-24:] # Last 24 hours
-    day_high = today['High'].max()
-    day_low = today['Low'].min()
-    close_price = today['Close'].iloc[-1]
-    open_price = today['Open'].iloc[0]
+    df = pd.read_csv(HISTORY_FILE)
     
-    change = close_price - open_price
-    direction = "🟢 UP" if change > 0 else "🔴 DOWN"
+    # Get today's date in YYYY-MM-DD format
+    today = datetime.now().strftime("%Y-%m-%d")
     
+    # Filter trades from today
+    df['Date'] = pd.to_datetime(df['Date'])
+    todays_trades = df[df['Date'].dt.strftime('%Y-%m-%d') == today]
+
+    if todays_trades.empty:
+        send_telegram("📊 <b>DAILY REPORT</b>\n\nNo trades were signaled today.")
+        return
+
+    total = len(todays_trades)
+    wins = len(todays_trades[todays_trades['Status'].str.contains('WIN', na=False)])
+    losses = len(todays_trades[todays_trades['Status'].str.contains('LOSS', na=False)])
+    open_trades = len(todays_trades[todays_trades['Status'] == 'OPEN'])
+    invalidated = len(todays_trades[todays_trades['Status'] == 'INVALIDATED'])
+
+    win_rate = (wins / (wins + losses) * 100) if (wins + losses) > 0 else 0
+
     msg = (
-        f"📋 <b>DAILY MARKET REPORT (Gold)</b>\n\n"
-        f"Open: {open_price:.2f}\n"
-        f"Close: {close_price:.2f}\n"
-        f"Day Move: {direction} ({change:.2f})\n\n"
-        f"📊 <b>Day's Range:</b>\n"
-        f"High: {day_high:.2f}\n"
-        f"Low: {day_low:.2f}\n\n"
-        f"<i>Market closed. Rest well, Mina!</i>"
+        f"📊 <b>DAILY PERFORMANCE REPORT</b> 📊\n\n"
+        f"Total Signals Today: <b>{total}</b>\n"
+        f"✅ Wins: {wins}\n"
+        f"❌ Losses: {losses}\n"
+        f"⚠️ Invalidated: {invalidated}\n"
+        f"⏳ Still Open: {open_trades}\n\n"
+        f"🏆 <b>Win Rate (Closed Trades):</b> {win_rate:.1f}%"
     )
     send_telegram(msg)
 
