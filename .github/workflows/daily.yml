@@ -18,7 +18,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install requests pandas yfinance
+        run: pip install requests pandas yfinance numpy
 
       - name: Run daily report
         env:
