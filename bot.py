@@ -66,7 +66,6 @@ def log_new_trade(pair, direction, strategy, entry, sl, tp1, tp2, tp3):
     else:
         new_trade.to_csv(HISTORY_FILE, index=False)
 
-# Check if we already sent a signal for this pair in the last 60 minutes
 def signal_sent_recently(pair_name):
     if not os.path.exists(HISTORY_FILE): return False
     df = pd.read_csv(HISTORY_FILE)
@@ -86,67 +85,51 @@ def main():
         check_open_trades(current_prices)
 
     for ticker_symbol, pair_name in SYMBOLS.items():
-        # Don't spam the same pair
-        if signal_sent_recently(pair_name):
-            continue
+        if signal_sent_recently(pair_name): continue
 
         df_4h = get_data(ticker_symbol, "1h", "1mo")
-        df_1h = get_data(ticker_symbol, "1h", "5d")
         df_15m = get_data(ticker_symbol, "15m", "5d")
         
-        if df_15m.empty or df_1h.empty or len(df_15m) < 20: continue
+        if df_15m.empty or len(df_15m) < 20: continue
 
         current_price = df_15m['Close'].iloc[-1]
         sma_20 = df_4h['Close'].rolling(window=20).mean().iloc[-1]
         htf_trend = "BULLISH" if current_price > sma_20 else "BEARISH"
         rsi = calculate_rsi(df_15m)
+
+        # --- NEW STRATEGY: TREND CONTINUATION PULLBACK ---
+        # Look for a red candle followed by a strong green candle that closes above the previous high
+        prev_candle_bearish = df_15m['Close'].iloc[-2] < df_15m['Open'].iloc[-2]
+        current_candle_bullish = df_15m['Close'].iloc[-1] > df_15m['Open'].iloc[-1]
+        engulfing = df_15m['Close'].iloc[-1] > df_15m['High'].iloc[-2]
         
-        # --- 1. SMC LIQUIDITY SWEEP + FVG ---
-        recent_high_1h = df_1h['High'].iloc[-10:-1].max()
-        recent_low_1h = df_1h['Low'].iloc[-10:-1].min()
-        sweep_low = df_15m['Low'].iloc[-2] < recent_low_1h and current_price > recent_low_1h
-        sweep_high = df_15m['High'].iloc[-2] > recent_high_1h and current_price < recent_high_1h
-        bull_fvg = df_15m['Low'].iloc[-1] > df_15m['High'].iloc[-3]
-        bear_fvg = df_15m['High'].iloc[-1] < df_15m['Low'].iloc[-3]
-
-        smc_long = htf_trend == "BULLISH" and sweep_low and bull_fvg
-        smc_short = htf_trend == "BEARISH" and sweep_high and bear_fvg
-
-        # --- 2. ICT ORDER BLOCK (15m) ---
-        is_bull_ob = (df_15m['Close'].iloc[-1] > df_15m['Open'].iloc[-1]) and (df_15m['Close'].iloc[-3] < df_15m['Open'].iloc[-3])
-        is_bear_ob = (df_15m['Close'].iloc[-1] < df_15m['Open'].iloc[-1]) and (df_15m['Close'].iloc[-3] > df_15m['Open'].iloc[-3])
+        # RSI Pullback (RSI dips below 50 then crosses back up)
+        rsi_crossed_up = (calculate_rsi(df_15m.iloc[:-1]) < 50) and (rsi > 50)
         
-        ict_long = htf_trend == "BULLISH" and is_bull_ob and rsi < 45
-        ict_short = htf_trend == "BEARISH" and is_bear_ob and rsi > 55
+        pullback_long = htf_trend == "BULLISH" and prev_candle_bearish and current_candle_bullish and engulfing and rsi_crossed_up
 
-        # --- 3. RSI DIVERGENCE ---
-        # Simple divergence: Price made a lower low, RSI made a higher low (or vice versa)
-        bull_div = (df_15m['Close'].iloc[-1] < df_15m['Close'].iloc[-5]) and (rsi > calculate_rsi(df_15m.iloc[:-2])) and (rsi < 40)
-        bear_div = (df_15m['Close'].iloc[-1] > df_15m['Close'].iloc[-5]) and (rsi < calculate_rsi(df_15m.iloc[:-2])) and (rsi > 60)
-
-        rsi_long = htf_trend == "BULLISH" and bull_div
-        rsi_short = htf_trend == "BEARISH" and bear_div
+        # For shorts (opposite)
+        prev_candle_bullish = df_15m['Close'].iloc[-2] > df_15m['Open'].iloc[-2]
+        current_candle_bearish = df_15m['Close'].iloc[-1] < df_15m['Open'].iloc[-1]
+        engulfing_down = df_15m['Close'].iloc[-1] < df_15m['Low'].iloc[-2]
+        rsi_crossed_down = (calculate_rsi(df_15m.iloc[:-1]) > 50) and (rsi < 50)
+        
+        pullback_short = htf_trend == "BEARISH" and prev_candle_bullish and current_candle_bearish and engulfing_down and rsi_crossed_down
 
         strategy_triggered = None
         direction = None
 
-        # Priority execution
-        if smc_long or ict_long or rsi_long:
+        if pullback_long:
+            strategy_triggered = "Trend Continuation (Pullback)"
             direction = "LONG"
-            if smc_long: strategy_triggered = "SMC Liquidity Sweep + FVG"
-            elif ict_long: strategy_triggered = "ICT Order Block + RSI"
-            else: strategy_triggered = "RSI Bullish Divergence"
-            
-        elif smc_short or ict_short or rsi_short:
+        elif pullback_short:
+            strategy_triggered = "Trend Continuation (Pullback)"
             direction = "SHORT"
-            if smc_short: strategy_triggered = "SMC Liquidity Sweep + FVG"
-            elif ict_short: strategy_triggered = "ICT Order Block + RSI"
-            else: strategy_triggered = "RSI Bearish Divergence"
 
         if strategy_triggered and direction:
             entry = current_price
             if pair_name == "BITCOIN": sl_distance = 200.0 
-            elif pair_name == "GOLD": sl_distance = 3.0 # Widened slightly for Gold
+            elif pair_name == "GOLD": sl_distance = 3.0 
             else: sl_distance = 0.0020
 
             if direction == "LONG":
