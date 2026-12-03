@@ -2,51 +2,55 @@ import os
 import requests
 import yfinance as yf
 import pandas as pd
+from datetime import datetime, timedelta
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("CHAT_ID")
+HISTORY_FILE = "history.csv"
 
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-    requests.post(url, json={"chat_id": CHAT_ID, "text": message})
+    requests.post(url, json={"chat_id": CHAT_ID, "text": message, "parse_mode": "HTML"})
 
 def main():
-    symbol = "GC=F" # Gold
-    ticker = yf.Ticker(symbol)
-    
-    # Get Weekly and Daily data
+    # 1. WEEKLY MARKET BIAS
+    ticker = yf.Ticker("GC=F")
     df_w = ticker.history(period="3mo", interval="1wk")
-    df_d = ticker.history(period="1mo", interval="1d")
-    
-    if df_w.empty or df_d.empty:
-        return
-
-    current_price = df_d['Close'].iloc[-1]
-    
-    # Last week's high and low
+    current_price = df_w['Close'].iloc[-1]
     last_week_high = df_w['High'].iloc[-2]
     last_week_low = df_w['Low'].iloc[-2]
-    
-    # Weekly Trend (Price vs 10-Week SMA)
     sma_10 = df_w['Close'].rolling(window=10).mean().iloc[-1]
     weekly_trend = "BULLISH 🟢" if current_price > sma_10 else "BEARISH 🔴"
 
-    # Create the Report
-    message = (
-        f"📊 **WEEKLY ANALYSIS (Gold)**\n\n"
-        f"Current Trend: {weekly_trend}\n"
-        f"Current Price: {current_price:.2f}\n\n"
-        f"🎯 **Key Levels to Watch:**\n"
-        f"Last Week High: {last_week_high:.2f}\n"
-        f"Last Week Low: {last_week_low:.2f}\n\n"
-        f"💡 **Game Plan:**\n"
-        f"If price breaks above {last_week_high:.2f} and holds, look for LONG setups.\n"
-        f"If price sweeps below {last_week_low:.2f} and reverses, look for LONG entries (Liquidity Sweep).\n"
-        f"If price breaks and closes below {last_week_low:.2f}, look for SHORT setups.\n\n"
-        f"Have a great trading week, Mina!"
+    # 2. WEEKLY STRATEGY PERFORMANCE
+    strategy_stats = "No trades logged this week."
+    if os.path.exists(HISTORY_FILE):
+        df = pd.read_csv(HISTORY_FILE)
+        if not df.empty:
+            df['Date'] = pd.to_datetime(df['Date'])
+            # Filter last 7 days
+            past_week = df[df['Date'] > (datetime.now() - timedelta(days=7))]
+            
+            if not past_week.empty:
+                strategy_stats = ""
+                for strategy in past_week['Strategy'].unique():
+                    strat_df = past_week[past_week['Strategy'] == strategy]
+                    s_wins = len(strat_df[strat_df['Status'].str.contains('WIN', na=False)])
+                    s_losses = len(strat_df[strat_df['Status'].str.contains('LOSS', na=False)])
+                    strat_df['Strategy']
+                    strategy_stats += f"🔹 {strategy}: {s_wins} Wins, {s_losses} Losses\n"
+
+    msg = (
+        f"📊 <b>WEEKEND BRIEFING</b>\n\n"
+        f"<b>1. MARKET OUTLOOK (Gold):</b>\n"
+        f"Trend: {weekly_trend}\n"
+        f"Current: {current_price:.2f}\n"
+        f"Key High: {last_week_high:.2f} | Key Low: {last_week_low:.2f}\n\n"
+        f"<b>2. WEEKLY STRATEGY WIN RATE:</b>\n"
+        f"{strategy_stats}\n"
+        f"<i>Prepare for the new week, Mina!</i>"
     )
-    send_telegram(message)
-    print("Weekly report sent!")
+    send_telegram(msg)
 
 if __name__ == "__main__":
     main()
