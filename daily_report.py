@@ -17,11 +17,7 @@ def main():
         return
 
     df = pd.read_csv(HISTORY_FILE)
-    
-    # Get today's date in YYYY-MM-DD format
     today = datetime.now().strftime("%Y-%m-%d")
-    
-    # Filter trades from today
     df['Date'] = pd.to_datetime(df['Date'])
     todays_trades = df[df['Date'].dt.strftime('%Y-%m-%d') == today]
 
@@ -29,22 +25,25 @@ def main():
         send_telegram("📊 <b>DAILY REPORT</b>\n\nNo trades were signaled today.")
         return
 
+    # Overall Stats
     total = len(todays_trades)
     wins = len(todays_trades[todays_trades['Status'].str.contains('WIN', na=False)])
     losses = len(todays_trades[todays_trades['Status'].str.contains('LOSS', na=False)])
-    open_trades = len(todays_trades[todays_trades['Status'] == 'OPEN'])
-    invalidated = len(todays_trades[todays_trades['Status'] == 'INVALIDATED'])
-
-    win_rate = (wins / (wins + losses) * 100) if (wins + losses) > 0 else 0
+    
+    # Strategy Breakdown
+    strategy_stats = ""
+    for strategy in todays_trades['Strategy'].unique():
+        strat_df = todays_trades[todays_trades['Strategy'] == strategy]
+        s_wins = len(strat_df[strat_df['Status'].str.contains('WIN', na=False)])
+        s_losses = len(strat_df[strat_df['Status'].str.contains('LOSS', na=False)])
+        strategy_stats += f"🔹 {strategy}: {s_wins} Wins, {s_losses} Losses\n"
 
     msg = (
         f"📊 <b>DAILY PERFORMANCE REPORT</b> 📊\n\n"
-        f"Total Signals Today: <b>{total}</b>\n"
-        f"✅ Wins: {wins}\n"
-        f"❌ Losses: {losses}\n"
-        f"⚠️ Invalidated: {invalidated}\n"
-        f"⏳ Still Open: {open_trades}\n\n"
-        f"🏆 <b>Win Rate (Closed Trades):</b> {win_rate:.1f}%"
+        f"Total Signals: <b>{total}</b>\n"
+        f"✅ Wins: {wins} | ❌ Losses: {losses}\n\n"
+        f"🧠 <b>Strategy Breakdown:</b>\n{strategy_stats}\n"
+        f"<i>Keep up the great work, Mina!</i>"
     )
     send_telegram(msg)
 
