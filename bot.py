@@ -99,9 +99,9 @@ def main():
         
         entry = current_data["BTC-USD"]['Close'].iloc[-1]
         
-        # TP1 is only 0.01 above entry to guarantee a hit on the next run
-        sl = entry - 100 
-        tp1 = entry + 0.01 
+        # Fake SL and TPs
+        sl = entry - 200 
+        tp1 = entry - 100  # TP1 is LOWER than entry, so it will instantly trigger!
         tp2 = entry + 200
         tp3 = entry + 300
         emoji = "🟢"
