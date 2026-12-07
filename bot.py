@@ -29,7 +29,6 @@ def check_open_trades(current_data):
     df = pd.read_csv(HISTORY_FILE)
     if df.empty: return
 
-    # Check ALL trades that aren't completely closed
     open_trades = df[df['Status'].isin(['OPEN', 'TP1_HIT', 'TP2_HIT'])]
     for index, trade in open_trades.iterrows():
         if trade['Pair'] not in current_data: continue
@@ -39,9 +38,11 @@ def check_open_trades(current_data):
         trade_id = trade['ID']
         
         if trade['Status'] == 'OPEN':
+            # LONG CHECK
             if trade['Direction'] == 'LONG' and current_price >= trade['TP1']:
                 df.at[index, 'Status'] = 'TP1_HIT'
                 send_telegram(f"✅ <b>Trade #{trade_id} hit TP1!</b>\n\n<i>Action: Move SL to Breakeven.</i>", reply_to=msg_id)
+            # SHORT CHECK
             elif trade['Direction'] == 'SHORT' and current_price <= trade['TP1']:
                 df.at[index, 'Status'] = 'TP1_HIT'
                 send_telegram(f"✅ <b>Trade #{trade_id} hit TP1!</b>\n\n<i>Action: Move SL to Breakeven.</i>", reply_to=msg_id)
@@ -90,22 +91,21 @@ def main():
         if not df.empty:
             current_data[ticker] = df
             
-    # Check existing trades first (This will trigger the TP reply!)
     check_open_trades(current_data)
 
     if RUN_TEST:
         name = "BITCOIN"
-        direction = "LONG"
-        strategy_detail = "TEST: TP Tracking"
+        direction = "SHORT" # Changed to SHORT because market is dropping
+        strategy_detail = "TEST: Downtrend TP Tracking"
         
         entry = current_data["BTC-USD"]['Close'].iloc[-1]
         
-        # TP1 is 1 dollar ABOVE entry to guarantee a hit on the next run
-        sl = entry - 200 
-        tp1 = entry + 1.0 
-        tp2 = entry + 200
-        tp3 = entry + 300
-        emoji = "🟢"
+        # TP1 is $1 BELOW entry to guarantee a hit on the next run
+        sl = entry + 200 
+        tp1 = entry - 1.0 
+        tp2 = entry - 200
+        tp3 = entry - 300
+        emoji = "🔴"
         
         if os.path.exists(HISTORY_FILE):
             df_count = pd.read_csv(HISTORY_FILE)
