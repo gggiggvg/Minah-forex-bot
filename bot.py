@@ -158,54 +158,63 @@ def main():
         strategy_detail = ""
         is_late_signal = False
         
-        if (bullish_crt or bos_up or pullback_long) and (tbs_long or bull_fvg or bull_ob):
+        # --- TEMPORARY TEST SIGNAL (Will be removed after test) ---
+        if name == "BITCOIN":
             direction = "LONG"
-            strategy_detail = "Bullish Confluence: "
-            if bullish_crt: strategy_detail += "CRT + "
-            if bos_up: strategy_detail += "BOS + "
-            if tbs_long: strategy_detail += "TBS Sweep + "
-            if bull_fvg: strategy_detail += "FVG + "
-            if bull_ob: strategy_detail += "Order Block + "
-            if pullback_long: strategy_detail += "Pullback Bounce + "
-            strategy_detail = strategy_detail.rstrip("+ ")
-
+            strategy_detail = "TEST: CRT + FVG + TBS"
             entry = current_price
-            sl = df_15m['Low'].iloc[-1] - sl_buffer
-            
-            candle_size = df_15m['High'].iloc[-1] - df_15m['Low'].iloc[-1]
-            if candle_size > (atr * 1.5): is_late_signal = True
-
-            risk = entry - sl
-            tp1, tp2, tp3 = entry + (risk*1.5), entry + (risk*2.5), entry + (risk*4.0)
+            sl = entry - 100 # Fake SL
+            tp1, tp2, tp3 = entry + 100, entry + 200, entry + 300
             emoji = "🟢"
+        
+        else:
+            if (bullish_crt or bos_up or pullback_long) and (tbs_long or bull_fvg or bull_ob):
+                direction = "LONG"
+                strategy_detail = "Bullish Confluence: "
+                if bullish_crt: strategy_detail += "CRT + "
+                if bos_up: strategy_detail += "BOS + "
+                if tbs_long: strategy_detail += "TBS Sweep + "
+                if bull_fvg: strategy_detail += "FVG + "
+                if bull_ob: strategy_detail += "Order Block + "
+                if pullback_long: strategy_detail += "Pullback Bounce + "
+                strategy_detail = strategy_detail.rstrip("+ ")
 
-        elif (bearish_crt or bos_down or pullback_short) and (tbs_short or bear_fvg or bear_ob):
-            direction = "SHORT"
-            strategy_detail = "Bearish Confluence: "
-            if bearish_crt: strategy_detail += "CRT + "
-            if bos_down: strategy_detail += "BOS + "
-            if tbs_short: strategy_detail += "TBS Sweep + "
-            if bear_fvg: strategy_detail += "FVG + "
-            if bear_ob: strategy_detail += "Order Block + "
-            if pullback_short: strategy_detail += "Pullback Bounce + "
-            strategy_detail = strategy_detail.rstrip("+ ")
+                entry = current_price
+                sl = df_15m['Low'].iloc[-1] - sl_buffer
+                
+                candle_size = df_15m['High'].iloc[-1] - df_15m['Low'].iloc[-1]
+                if candle_size > (atr * 1.5): is_late_signal = True
 
-            entry = current_price
-            sl = df_15m['High'].iloc[-1] + sl_buffer
-            
-            candle_size = df_15m['High'].iloc[-1] - df_15m['Low'].iloc[-1]
-            if candle_size > (atr * 1.5): is_late_signal = True
+                risk = entry - sl
+                tp1, tp2, tp3 = entry + (risk*1.5), entry + (risk*2.5), entry + (risk*4.0)
+                emoji = "🟢"
 
-            risk = sl - entry
-            tp1, tp2, tp3 = entry - (risk*1.5), entry - (risk*2.5), entry - (risk*4.0)
-            emoji = "🔴"
+            elif (bearish_crt or bos_down or pullback_short) and (tbs_short or bear_fvg or bear_ob):
+                direction = "SHORT"
+                strategy_detail = "Bearish Confluence: "
+                if bearish_crt: strategy_detail += "CRT + "
+                if bos_down: strategy_detail += "BOS + "
+                if tbs_short: strategy_detail += "TBS Sweep + "
+                if bear_fvg: strategy_detail += "FVG + "
+                if bear_ob: strategy_detail += "Order Block + "
+                if pullback_short: strategy_detail += "Pullback Bounce + "
+                strategy_detail = strategy_detail.rstrip("+ ")
+
+                entry = current_price
+                sl = df_15m['High'].iloc[-1] + sl_buffer
+                
+                candle_size = df_15m['High'].iloc[-1] - df_15m['Low'].iloc[-1]
+                if candle_size > (atr * 1.5): is_late_signal = True
+
+                risk = sl - entry
+                tp1, tp2, tp3 = entry - (risk*1.5), entry - (risk*2.5), entry - (risk*4.0)
+                emoji = "🔴"
 
         if direction:
             if is_late_signal:
                 msg = f"⚠️ <b>LATE SIGNAL: {name} {direction}</b>\nSetup: {strategy_detail}\n❌ Do not enter. Wait for pullback."
                 send_telegram(msg)
             else:
-                # Send the initial signal and GET the Telegram Message ID
                 msg = (
                     f"{emoji} <b>{name} {direction} SETUP</b>\n\n"
                     f"🎯 <b>Setup:</b> {strategy_detail}\n"
