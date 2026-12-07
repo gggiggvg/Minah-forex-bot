@@ -29,6 +29,7 @@ def check_open_trades(current_data):
     df = pd.read_csv(HISTORY_FILE)
     if df.empty: return
 
+    # Check ALL trades that aren't completely closed
     open_trades = df[df['Status'].isin(['OPEN', 'TP1_HIT', 'TP2_HIT'])]
     for index, trade in open_trades.iterrows():
         if trade['Pair'] not in current_data: continue
@@ -99,9 +100,9 @@ def main():
         
         entry = current_data["BTC-USD"]['Close'].iloc[-1]
         
-        # Fake SL and TPs
+        # TP1 is 1 dollar ABOVE entry to guarantee a hit on the next run
         sl = entry - 200 
-        tp1 = entry - 100  # TP1 is LOWER than entry, so it will instantly trigger!
+        tp1 = entry + 1.0 
         tp2 = entry + 200
         tp3 = entry + 300
         emoji = "🟢"
