@@ -52,10 +52,10 @@ def check_open_trades(current_data):
             
             elif trade['Direction'] == 'LONG' and current_price >= trade['TP1']:
                 df.at[index, 'Status'] = 'TP1_HIT'
-                send_telegram(f"✅ <b>Trade #{trade_id} hit TP1!</b>", reply_to=msg_id)
+                send_telegram(f"✅ <b>Trade #{trade_id} hit TP1!</b>\n\n<i>Action: Move SL to Breakeven.</i>", reply_to=msg_id)
             elif trade['Direction'] == 'SHORT' and current_price <= trade['TP1']:
                 df.at[index, 'Status'] = 'TP1_HIT'
-                send_telegram(f"✅ <b>Trade #{trade_id} hit TP1!</b>", reply_to=msg_id)
+                send_telegram(f"✅ <b>Trade #{trade_id} hit TP1!</b>\n\n<i>Action: Move SL to Breakeven.</i>", reply_to=msg_id)
 
         elif trade['Status'] == 'TP1_HIT':
             if trade['Direction'] == 'LONG' and current_price >= trade['TP2']:
@@ -73,7 +73,6 @@ def check_open_trades(current_data):
                 df.at[index, 'Status'] = 'WIN'
                 send_telegram(f"🏆 <b>Trade #{trade_id} hit TP3! Full Win.</b>", reply_to=msg_id)
 
-        # --- TREND SHIFT WARNING ---
         if trade['Status'] in ['OPEN', 'TP1_HIT'] and trade['Pair'] in current_data:
             df_chart = current_data[trade['Pair']]
             sma_20 = df_chart['Close'].rolling(window=20).mean().iloc[-1]
@@ -158,65 +157,63 @@ def main():
         strategy_detail = ""
         is_late_signal = False
         
-        # --- TEMPORARY TEST SIGNAL (Will be removed after test) ---
-        if name == "BITCOIN":
+        if (bullish_crt or bos_up or pullback_long) and (tbs_long or bull_fvg or bull_ob):
             direction = "LONG"
-            strategy_detail = "TEST: CRT + FVG + TBS"
+            strategy_detail = "Bullish Confluence: "
+            if bullish_crt: strategy_detail += "CRT + "
+            if bos_up: strategy_detail += "BOS + "
+            if tbs_long: strategy_detail += "TBS Sweep + "
+            if bull_fvg: strategy_detail += "FVG + "
+            if bull_ob: strategy_detail += "Order Block + "
+            if pullback_long: strategy_detail += "Pullback Bounce + "
+            strategy_detail = strategy_detail.rstrip("+ ")
+
             entry = current_price
-            sl = entry - 100 # Fake SL
-            tp1, tp2, tp3 = entry + 100, entry + 200, entry + 300
+            sl = df_15m['Low'].iloc[-1] - sl_buffer
+            
+            candle_size = df_15m['High'].iloc[-1] - df_15m['Low'].iloc[-1]
+            if candle_size > (atr * 1.5): is_late_signal = True
+
+            risk = entry - sl
+            tp1, tp2, tp3 = entry + (risk*1.5), entry + (risk*2.5), entry + (risk*4.0)
             emoji = "🟢"
-        
-        else:
-            if (bullish_crt or bos_up or pullback_long) and (tbs_long or bull_fvg or bull_ob):
-                direction = "LONG"
-                strategy_detail = "Bullish Confluence: "
-                if bullish_crt: strategy_detail += "CRT + "
-                if bos_up: strategy_detail += "BOS + "
-                if tbs_long: strategy_detail += "TBS Sweep + "
-                if bull_fvg: strategy_detail += "FVG + "
-                if bull_ob: strategy_detail += "Order Block + "
-                if pullback_long: strategy_detail += "Pullback Bounce + "
-                strategy_detail = strategy_detail.rstrip("+ ")
 
-                entry = current_price
-                sl = df_15m['Low'].iloc[-1] - sl_buffer
-                
-                candle_size = df_15m['High'].iloc[-1] - df_15m['Low'].iloc[-1]
-                if candle_size > (atr * 1.5): is_late_signal = True
+        elif (bearish_crt or bos_down or pullback_short) and (tbs_short or bear_fvg or bear_ob):
+            direction = "SHORT"
+            strategy_detail = "Bearish Confluence: "
+            if bearish_crt: strategy_detail += "CRT + "
+            if bos_down: strategy_detail += "BOS + "
+            if tbs_short: strategy_detail += "TBS Sweep + "
+            if bear_fvg: strategy_detail += "FVG + "
+            if bear_ob: strategy_detail += "Order Block + "
+            if pullback_short: strategy_detail += "Pullback Bounce + "
+            strategy_detail = strategy_detail.rstrip("+ ")
 
-                risk = entry - sl
-                tp1, tp2, tp3 = entry + (risk*1.5), entry + (risk*2.5), entry + (risk*4.0)
-                emoji = "🟢"
+            entry = current_price
+            sl = df_15m['High'].iloc[-1] + sl_buffer
+            
+            candle_size = df_15m['High'].iloc[-1] - df_15m['Low'].iloc[-1]
+            if candle_size > (atr * 1.5): is_late_signal = True
 
-            elif (bearish_crt or bos_down or pullback_short) and (tbs_short or bear_fvg or bear_ob):
-                direction = "SHORT"
-                strategy_detail = "Bearish Confluence: "
-                if bearish_crt: strategy_detail += "CRT + "
-                if bos_down: strategy_detail += "BOS + "
-                if tbs_short: strategy_detail += "TBS Sweep + "
-                if bear_fvg: strategy_detail += "FVG + "
-                if bear_ob: strategy_detail += "Order Block + "
-                if pullback_short: strategy_detail += "Pullback Bounce + "
-                strategy_detail = strategy_detail.rstrip("+ ")
-
-                entry = current_price
-                sl = df_15m['High'].iloc[-1] + sl_buffer
-                
-                candle_size = df_15m['High'].iloc[-1] - df_15m['Low'].iloc[-1]
-                if candle_size > (atr * 1.5): is_late_signal = True
-
-                risk = sl - entry
-                tp1, tp2, tp3 = entry - (risk*1.5), entry - (risk*2.5), entry - (risk*4.0)
-                emoji = "🔴"
+            risk = sl - entry
+            tp1, tp2, tp3 = entry - (risk*1.5), entry - (risk*2.5), entry - (risk*4.0)
+            emoji = "🔴"
 
         if direction:
             if is_late_signal:
                 msg = f"⚠️ <b>LATE SIGNAL: {name} {direction}</b>\nSetup: {strategy_detail}\n❌ Do not enter. Wait for pullback."
                 send_telegram(msg)
             else:
+                # We generate the ID FIRST so we can put it in the message
+                if os.path.exists(HISTORY_FILE):
+                    df_count = pd.read_csv(HISTORY_FILE)
+                    next_id = str(len(df_count) + 1).zfill(3)
+                else:
+                    next_id = "001"
+
+                # The message now includes the Trade ID clearly!
                 msg = (
-                    f"{emoji} <b>{name} {direction} SETUP</b>\n\n"
+                    f"{emoji} <b>{name} {direction} SETUP (Trade #{next_id})</b>\n\n"
                     f"🎯 <b>Setup:</b> {strategy_detail}\n"
                     f"🚪 <b>Entry:</b> {entry:.4f}\n"
                     f"🛑 <b>SL:</b> {sl:.4f}\n\n"
@@ -227,8 +224,8 @@ def main():
                 tg_msg_id = send_telegram(msg) 
                 
                 if tg_msg_id:
-                    trade_id = log_new_trade(name, direction, strategy_detail, entry, sl, tp1, tp2, tp3, tg_msg_id)
-                    print(f"Trade #{trade_id} logged.")
+                    log_new_trade(name, direction, strategy_detail, entry, sl, tp1, tp2, tp3, tg_msg_id)
+                    print(f"Trade #{next_id} logged and sent.")
 
 if __name__ == "__main__":
     main()
