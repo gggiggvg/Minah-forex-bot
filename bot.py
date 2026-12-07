@@ -73,15 +73,15 @@ def check_open_trades(current_data):
                 df.at[index, 'Status'] = 'WIN'
                 send_telegram(f"🏆 <b>Trade #{trade_id} hit TP3! Full Win.</b>", reply_to=msg_id)
 
-        # --- TREND SHIFT WARNING (Instead of automatic breakeven) ---
+        # --- TREND SHIFT WARNING ---
         if trade['Status'] in ['OPEN', 'TP1_HIT'] and trade['Pair'] in current_data:
             df_chart = current_data[trade['Pair']]
             sma_20 = df_chart['Close'].rolling(window=20).mean().iloc[-1]
             
             if trade['Direction'] == 'LONG' and current_price < sma_20:
-                send_telegram(f"⚠️ <b>WARNING: Trade #{trade_id} ({trade['Pair']})</b>\nPrice has closed below the 20 SMA. Market trend might be shifting. Consider moving SL to entry.", reply_to=msg_id)
+                send_telegram(f"⚠️ <b>WARNING: Trade #{trade_id} ({trade['Pair']})</b>\nPrice closed below 20 SMA. Consider moving SL to entry.", reply_to=msg_id)
             elif trade['Direction'] == 'SHORT' and current_price > sma_20:
-                send_telegram(f"⚠️ <b>WARNING: Trade #{trade_id} ({trade['Pair']})</b>\nPrice has closed above the 20 SMA. Market trend might be shifting. Consider moving SL to entry.", reply_to=msg_id)
+                send_telegram(f"⚠️ <b>WARNING: Trade #{trade_id} ({trade['Pair']})</b>\nPrice closed above 20 SMA. Consider moving SL to entry.", reply_to=msg_id)
 
     df.to_csv(HISTORY_FILE, index=False)
 
@@ -205,6 +205,7 @@ def main():
                 msg = f"⚠️ <b>LATE SIGNAL: {name} {direction}</b>\nSetup: {strategy_detail}\n❌ Do not enter. Wait for pullback."
                 send_telegram(msg)
             else:
+                # Send the initial signal and GET the Telegram Message ID
                 msg = (
                     f"{emoji} <b>{name} {direction} SETUP</b>\n\n"
                     f"🎯 <b>Setup:</b> {strategy_detail}\n"
@@ -215,8 +216,10 @@ def main():
                     f"💰 <b>TP3:</b> {tp3:.4f}"
                 )
                 tg_msg_id = send_telegram(msg) 
+                
                 if tg_msg_id:
-                    log_new_trade(name, direction, strategy_detail, entry, sl, tp1, tp2, tp3, tg_msg_id)
+                    trade_id = log_new_trade(name, direction, strategy_detail, entry, sl, tp1, tp2, tp3, tg_msg_id)
+                    print(f"Trade #{trade_id} logged.")
 
 if __name__ == "__main__":
     main()
