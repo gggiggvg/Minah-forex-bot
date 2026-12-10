@@ -30,31 +30,37 @@ def main():
         return
 
     total = len(todays_trades)
-    wins = len(todays_trades[todays_trades['Status'] == 'WIN'])
-    losses = len(todays_trades[todays_trades['Status'] == 'LOSS'])
+    open_trades = len(todays_trades[todays_trades['Status'] == 'OPEN'])
     
-    # --- STRATEGY AUDIT ENGINE ---
+    # Only count closed trades for the win rate
+    closed_trades = todays_trades[todays_trades['Status'].isin(['WIN', 'LOSS', 'TP1_HIT', 'TP2_HIT', 'TIMEOUT'])]
+    wins = len(closed_trades[closed_trades['Status'].isin(['WIN', 'TP1_HIT', 'TP2_HIT'])])
+    losses = len(closed_trades[closed_trades['Status'].isin(['LOSS', 'TIMEOUT'])])
+    
+    win_rate = (wins / (wins + losses) * 100) if (wins + losses) > 0 else 0
+
+    # Simplify the strategy names so it's not a massive list
     strategy_stats = ""
-    
-    # Get unique strategies used today
-    for strategy in todays_trades['Strategy'].unique():
-        strat_df = todays_trades[todays_trades['Strategy'] == strategy]
-        
-        s_wins = len(strat_df[strat_df['Status'] == 'WIN'])
-        s_losses = len(strat_df[strat_df['Status'] == 'LOSS'])
-        
-        # Only show strategies that actually finished a trade today
-        if s_wins > 0 or s_losses > 0:
-            strategy_stats += f"\n🔹 <b>{strategy}:</b>\n   ✅ {s_wins} Wins | ❌ {s_losses} Losses\n"
+    if not closed_trades.empty:
+        for strategy in closed_trades['Strategy'].unique():
+            strat_df = closed_trades[closed_trades['Strategy'] == strategy]
+            s_wins = len(strat_df[strat_df['Status'].isin(['WIN', 'TP1_HIT', 'TP2_HIT'])])
+            s_losses = len(strat_df[strat_df['Status'].isin(['LOSS', 'TIMEOUT'])])
+            
+            # Shorten the strategy name for the report
+            short_name = strategy.replace("Bullish Confluence: ", "🟢 ").replace("Bearish Confluence: ", "🔴 ")
+            strategy_stats += f"\n🔹 <b>{short_name}</b>\n   ✅ {s_wins} W | ❌ {s_losses} L\n"
 
     if not strategy_stats:
-        strategy_stats = "\nNo trades closed today (Trades still open)."
+        strategy_stats = "\nWaiting for trades to close..."
 
     msg = (
         f"📊 <b>DAILY PERFORMANCE REPORT</b> 📊\n\n"
-        f"📈 <b>Total Trades Taken:</b> {total}\n"
-        f"✅ <b>Wins:</b> {wins} | ❌ <b>Losses:</b> {losses}\n\n"
-        f"🧠 <b>STRATEGY AUDIT:</b>{strategy_stats}\n\n"
+        f"📈 <b>Total Trades:</b> {total}\n"
+        f"⏳ <b>Still Open:</b> {open_trades}\n"
+        f"✅ <b>Wins:</b> {wins} | ❌ <b>Losses:</b> {losses}\n"
+        f"🏆 <b>Win Rate (Closed):</b> {win_rate:.1f}%\n\n"
+        f"🧠 <b>STRATEGY AUDIT:</b>{strategy_stats}\n"
         f"<i>Review the losers and consider removing them.</i>"
     )
     send_telegram(msg)
