@@ -2,7 +2,7 @@ import os
 import requests
 import yfinance as yf
 import pandas as pd
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("CHAT_ID")
@@ -34,6 +34,10 @@ def check_open_trades(current_data):
     if df.empty: return
 
     open_trades = df[df['Status'].isin(['OPEN', 'TP1_HIT', 'TP2_HIT'])]
+    
+    # Get current UTC time for timeout check
+    now_utc = datetime.now(timezone.utc)
+
     for index, trade in open_trades.iterrows():
         if trade['Pair'] not in current_data: continue
         
@@ -43,7 +47,16 @@ def check_open_trades(current_data):
         msg_id = trade['MessageID'] if 'MessageID' in trade else None
         trade_id = trade['ID']
         
-        # --- TP AND SL CHECK ---
+        # --- 1. TIMEOUT CHECK (4 HOURS) ---
+        trade_time = pd.to_datetime(trade['Date']).tz_localize('UTC')
+        hours_open = (now_utc - trade_time).total_seconds() / 3600.0
+        
+        if hours_open > 4 and trade['Status'] == 'OPEN':
+            df.at[index, 'Status'] = 'TIMEOUT'
+            send_telegram(f"⏳ <b>Trade #{trade_id} ({trade['Pair']}) TIMED OUT.</b>\nTrade was open for 4 hours without hitting TP1. Closing it out.", reply_to=msg_id)
+            continue # Skip to next trade
+
+        # --- 2. TP AND SL CHECK ---
         if trade['Status'] == 'OPEN':
             if trade['Direction'] == 'LONG' and current_price <= trade['SL']:
                 df.at[index, 'Status'] = 'LOSS'
@@ -75,24 +88,6 @@ def check_open_trades(current_data):
                 df.at[index, 'Status'] = 'WIN'
                 send_telegram(f"🏆 <b>Trade #{trade_id} hit TP3! Full Win.</b>", reply_to=msg_id)
 
-        # --- MARKET SHIFT WARNING ---
-        if trade['Status'] in ['OPEN', 'TP1_HIT']:
-            # Check for a strong reversal candle against our trade
-            current_open = df_chart['Open'].iloc[-1]
-            current_close = df_chart['Close'].iloc[-1]
-            current_high = df_chart['High'].iloc[-1]
-            current_low = df_chart['Low'].iloc[-1]
-            
-            if trade['Direction'] == 'LONG' and current_close < current_open:
-                candle_size = current_open - current_close
-                if candle_size > (current_open * 0.002): # Bearish candle bigger than 0.2%
-                    send_telegram(f"⚠️ <b>MARKET SHIFT WARNING: Trade #{trade_id}</b>\nStrong bearish candle detected against your LONG. Consider moving SL to entry.", reply_to=msg_id)
-            
-            elif trade['Direction'] == 'SHORT' and current_close > current_open:
-                candle_size = current_close - current_open
-                if candle_size > (current_open * 0.002): # Bullish candle bigger than 0.2%
-                    send_telegram(f"⚠️ <b>MARKET SHIFT WARNING: Trade #{trade_id}</b>\nStrong bullish candle detected against your SHORT. Consider moving SL to entry.", reply_to=msg_id)
-
     df.to_csv(HISTORY_FILE, index=False)
 
 def log_new_trade(pair, direction, strategy, entry, sl, tp1, tp2, tp3, message_id):
@@ -103,7 +98,7 @@ def log_new_trade(pair, direction, strategy, entry, sl, tp1, tp2, tp3, message_i
         trade_id = "001"
 
     new_trade = pd.DataFrame([{
-        'ID': trade_id, 'MessageID': message_id, 'Date': datetime.now().strftime("%Y-%m-%d %H:%M:%S"), 
+        'ID': trade_id, 'MessageID': message_id, 'Date': datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), 
         'Pair': pair, 'Direction': direction, 'Strategy': strategy,
         'Entry': entry, 'SL': sl, 'TP1': tp1, 'TP2': tp2, 'TP3': tp3, 'Status': 'OPEN'
     }])
@@ -125,7 +120,7 @@ def main():
         if not df.empty:
             current_data[ticker] = df
             
-    # Check existing trades first (This will trigger the TP/SL replies!)
+    # Check existing trades first (This will trigger TP, SL, and Timeout replies!)
     check_open_trades(current_data)
 
     for ticker, name in SYMBOLS.items():
