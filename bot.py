@@ -2,7 +2,8 @@ import os
 import requests
 import yfinance as yf
 import pandas as pd
-from datetime import datetime, timezone, timedelta
+import time
+from datetime import datetime
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("CHAT_ID")
@@ -34,9 +35,7 @@ def check_open_trades(current_data):
     if df.empty: return
 
     open_trades = df[df['Status'].isin(['OPEN', 'TP1_HIT', 'TP2_HIT'])]
-    
-    # Get current UTC time for timeout check
-    now_utc = datetime.now(timezone.utc)
+    current_time = time.time() # Get exact current timestamp in seconds
 
     for index, trade in open_trades.iterrows():
         if trade['Pair'] not in current_data: continue
@@ -48,13 +47,16 @@ def check_open_trades(current_data):
         trade_id = trade['ID']
         
         # --- 1. TIMEOUT CHECK (4 HOURS) ---
-        trade_time = pd.to_datetime(trade['Date']).tz_localize('UTC')
-        hours_open = (now_utc - trade_time).total_seconds() / 3600.0
-        
-        if hours_open > 4 and trade['Status'] == 'OPEN':
-            df.at[index, 'Status'] = 'TIMEOUT'
-            send_telegram(f"⏳ <b>Trade #{trade_id} ({trade['Pair']}) TIMED OUT.</b>\nTrade was open for 4 hours without hitting TP1. Closing it out.", reply_to=msg_id)
-            continue # Skip to next trade
+        try:
+            trade_timestamp = pd.to_datetime(trade['Date']).timestamp()
+            hours_open = (current_time - trade_timestamp) / 3600.0
+            
+            if hours_open > 4 and trade['Status'] == 'OPEN':
+                df.at[index, 'Status'] = 'TIMEOUT'
+                send_telegram(f"⏳ <b>Trade #{trade_id} ({trade['Pair']}) TIMED OUT.</b>\nTrade was open for 4 hours without hitting TP1. Closing it out.", reply_to=msg_id)
+                continue # Skip to next trade
+        except Exception as e:
+            print(f"Time error: {e}")
 
         # --- 2. TP AND SL CHECK ---
         if trade['Status'] == 'OPEN':
@@ -98,7 +100,7 @@ def log_new_trade(pair, direction, strategy, entry, sl, tp1, tp2, tp3, message_i
         trade_id = "001"
 
     new_trade = pd.DataFrame([{
-        'ID': trade_id, 'MessageID': message_id, 'Date': datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), 
+        'ID': trade_id, 'MessageID': message_id, 'Date': datetime.now().strftime("%Y-%m-%d %H:%M:%S"), 
         'Pair': pair, 'Direction': direction, 'Strategy': strategy,
         'Entry': entry, 'SL': sl, 'TP1': tp1, 'TP2': tp2, 'TP3': tp3, 'Status': 'OPEN'
     }])
@@ -110,8 +112,7 @@ def log_new_trade(pair, direction, strategy, entry, sl, tp1, tp2, tp3, message_i
     return trade_id
 
 def main():
-    now_utc = datetime.now(timezone.utc)
-    is_weekend = now_utc.weekday() in [5, 6]
+    is_weekend = datetime.now().weekday() in [5, 6]
 
     current_data = {}
     for ticker, name in SYMBOLS.items():
@@ -120,7 +121,6 @@ def main():
         if not df.empty:
             current_data[ticker] = df
             
-    # Check existing trades first (This will trigger TP, SL, and Timeout replies!)
     check_open_trades(current_data)
 
     for ticker, name in SYMBOLS.items():
